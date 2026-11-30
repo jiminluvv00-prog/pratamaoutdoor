@@ -1,0 +1,10 @@
+{
+  "name": "Remix SewaGriya ERP – Pratama Outdoor Manado",
+  "description": "Sistem POS \u0026 ERP internal persewaan alat camping untuk Pratama Outdoor Manado (@sewaalatoudoormanado) dengan cek stok anti-double booking, QR code unit, denda otomatis, dan rekomendasi paket cerdas.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
