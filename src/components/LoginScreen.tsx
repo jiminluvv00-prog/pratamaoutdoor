@@ -661,4 +661,29 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                     placeholder="••••••"
                     value={resetNewPass}
                     onChange={(e) => setResetNewPass(e.target.value)}
-                    className="w-full rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px
+                    className="w-full rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
+                  />
+                </div>
+
+                {error && (
+                  <p role="alert" className="text-[12.5px] font-semibold text-[#b91c1c] m-0">
+                    {error}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2.5 px-4 rounded-[10px] font-bold text-white cursor-pointer transition hover:brightness-95 disabled:opacity-60"
+                  style={{ background: 'linear-gradient(135deg, #2a7a5a, #44a585)' }}
+                >
+                  Simpan Kata Sandi Baru
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
