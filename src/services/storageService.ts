@@ -16,6 +16,21 @@ const LEGACY_KEYS = [
   'sewagriya_maintenance_v1',
 ];
 
+const GEAR_IMAGE_BUCKET = 'gear-images';
+
+export interface StorageActionResult<T = void> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+}
+
+export interface StorageLoadResult {
+  ok: boolean;
+  items: GearItem[];
+  transactions: RentalTransaction[];
+  error?: string;
+}
+
 function clearLegacyStorageOnce(): void {
   try {
     for (const key of LEGACY_KEYS) {
@@ -56,12 +71,100 @@ function writeLocal<T>(key: string, value: T): void {
   }
 }
 
-export interface StorageLoadResult {
-  items: GearItem[];
-  transactions: RentalTransaction[];
+function formatSupabaseError(
+  err: { message?: string; code?: string } | null | undefined,
+  fallback: string
+): string {
+  if (!err) return fallback;
+  const code = err.code || '';
+  const msg = err.message || '';
+  const lower = msg.toLowerCase();
+
+  if (code === '23505' || lower.includes('duplicate key')) {
+    return 'Kode atau ID data sudah terdaftar di database (duplikat).';
+  }
+  if (code === '42501' || lower.includes('row-level security') || lower.includes('permission denied')) {
+    return 'Akses ditolak oleh database. Pastikan login Mode Asli berhasil dan kebijakan RLS di schema.sql sudah dijalankan.';
+  }
+  if (code === '23503' || lower.includes('foreign key')) {
+    return 'Data masih terhubung dengan riwayat transaksi di database.';
+  }
+  if (lower.includes('jwt') || lower.includes('not authenticated')) {
+    return 'Sesi autentikasi Supabase berakhir. Silakan login ulang di Mode Asli.';
+  }
+  return msg ? `${fallback} (${msg})` : fallback;
 }
 
-export async function loadInitialData(): Promise<StorageLoadResult> {
+function dataUrlToBlob(dataUrl: string): { blob: Blob; ext: string } | null {
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl.trim());
+  if (!match) return null;
+  const mime = match[1];
+  const base64 = match[2];
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+  return { blob: new Blob([bytes], { type: mime }), ext };
+}
+
+async function uploadGearImageIfNeeded(
+  imageUrl: string,
+  qrCode: string,
+  client: NonNullable<typeof supabaseClient>
+): Promise<StorageActionResult<string>> {
+  const trimmed = imageUrl.trim();
+  if (!trimmed.startsWith('data:image/')) {
+    return { ok: true, data: trimmed };
+  }
+
+  const parsed = dataUrlToBlob(trimmed);
+  if (!parsed) {
+    return { ok: false, error: 'Format foto unggahan tidak valid untuk diunggah ke server.' };
+  }
+
+  const safeSlug = qrCode
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]/g, '-')
+    .replace(/-+/g, '-') || 'gear';
+  const filePath = `gear/${safeSlug}-${Date.now()}.${parsed.ext}`;
+
+  try {
+    const { error: uploadErr } = await client.storage
+      .from(GEAR_IMAGE_BUCKET)
+      .upload(filePath, parsed.blob, {
+        contentType: parsed.blob.type,
+        upsert: true,
+      });
+
+    if (uploadErr) {
+      return {
+        ok: false,
+        error: `Gagal upload foto ke Supabase Storage (${uploadErr.message}). Pastikan bucket "${GEAR_IMAGE_BUCKET}" sudah dibuat via schema.sql.`,
+      };
+    }
+
+    const { data: pubData } = client.storage.from(GEAR_IMAGE_BUCKET).getPublicUrl(filePath);
+    if (!pubData?.publicUrl) {
+      return { ok: false, error: 'Gagal mendapatkan URL publik foto dari Supabase Storage.' };
+    }
+    return { ok: true, data: pubData.publicUrl };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? `Gagal menghubungi Supabase Storage: ${err.message}`
+          : 'Gagal mengunggah foto ke Supabase Storage.',
+    };
+  }
+}
+
+export async function loadInitialData(
+  clientOverride?: typeof supabaseClient
+): Promise<StorageLoadResult> {
   clearLegacyStorageOnce();
 
   const localItems = readLocal<GearItem[]>(STORAGE_KEYS.items, () => [...SEED_GEAR_ITEMS]);
@@ -71,8 +174,16 @@ export async function loadInitialData(): Promise<StorageLoadResult> {
     writeLocal(STORAGE_KEYS.transactions, localTxs);
   }
 
-  if (!isSupabaseConfigured || !supabaseClient) {
+  const activeClient =
+    clientOverride !== undefined
+      ? clientOverride
+      : isSupabaseConfigured
+      ? supabaseClient
+      : null;
+
+  if (!activeClient) {
     return {
+      ok: true,
       items: localItems,
       transactions: localTxs,
     };
@@ -81,21 +192,26 @@ export async function loadInitialData(): Promise<StorageLoadResult> {
   try {
     const [{ data: dbItems, error: itemsErr }, { data: dbRentals, error: rentalsErr }] =
       await Promise.all([
-        supabaseClient.from('items').select('*, categories(nama_kategori)').order('id_item'),
-        supabaseClient
+        activeClient.from('items').select('*, categories(nama_kategori)').order('id_item'),
+        activeClient
           .from('rentals')
           .select('*, rental_details(*), returns(*)')
           .order('created_at', { ascending: false }),
       ]);
 
-    if (itemsErr || rentalsErr || !dbItems || dbItems.length === 0) {
+    if (itemsErr || rentalsErr) {
       return {
+        ok: false,
         items: localItems,
         transactions: localTxs,
+        error: formatSupabaseError(
+          itemsErr || rentalsErr,
+          'Gagal memuat data terbaru dari Supabase.'
+        ),
       };
     }
 
-    const mappedItems: GearItem[] = dbItems.map((row: Record<string, unknown>) => {
+    const mappedItems: GearItem[] = (dbItems || []).map((row: Record<string, unknown>) => {
       const catObj = row.categories as { nama_kategori?: string } | null;
       return {
         id: Number(row.id_item),
@@ -107,7 +223,8 @@ export async function loadInitialData(): Promise<StorageLoadResult> {
         stock: Number(row.stok_total),
         qrCode: String(row.kode_qr),
         condition: (row.kondisi || 'Baik') as GearItem['condition'],
-        imageUrl: String(row.foto_url || '/images/gear/item-1.jpg'),
+        imageUrl: String(row.foto_url || ''),
+        isActive: row.is_active !== false,
       };
     });
 
@@ -165,22 +282,74 @@ export async function loadInitialData(): Promise<StorageLoadResult> {
     writeLocal(STORAGE_KEYS.transactions, mappedTxs);
 
     return {
+      ok: true,
       items: mappedItems,
       transactions: mappedTxs,
     };
-  } catch {
+  } catch (err) {
     return {
+      ok: false,
       items: localItems,
       transactions: localTxs,
+      error:
+        err instanceof Error
+          ? `Gagal terhubung ke Supabase: ${err.message}`
+          : 'Gagal terhubung ke Supabase.',
     };
   }
 }
 
-export async function saveItemsList(items: GearItem[]): Promise<void> {
-  writeLocal(STORAGE_KEYS.items, items);
-  if (!isSupabaseConfigured || !supabaseClient) return;
+export async function saveGearItem(
+  data: Omit<GearItem, 'id'>,
+  existingId: number | undefined,
+  currentItems: GearItem[],
+  clientOverride?: typeof supabaseClient
+): Promise<StorageActionResult<{ savedItem: GearItem; items: GearItem[] }>> {
+  const activeClient =
+    clientOverride !== undefined
+      ? clientOverride
+      : isSupabaseConfigured
+      ? supabaseClient
+      : null;
+
+  if (!activeClient) {
+    let savedItem: GearItem;
+    let nextList: GearItem[];
+    if (existingId !== undefined) {
+      const existing = currentItems.find((it) => it.id === existingId);
+      savedItem = {
+        ...data,
+        id: existingId,
+        isActive: data.isActive ?? existing?.isActive ?? true,
+      };
+      nextList = currentItems.map((it) => (it.id === existingId ? savedItem : it));
+    } else {
+      const nextId = currentItems.reduce((m, it) => Math.max(m, it.id), 0) + 1;
+      savedItem = { ...data, id: nextId, isActive: data.isActive ?? true };
+      nextList = [savedItem, ...currentItems];
+    }
+    writeLocal(STORAGE_KEYS.items, nextList);
+    return { ok: true, data: { savedItem, items: nextList } };
+  }
+
   try {
-    const { data: cats } = await supabaseClient.from('categories').select('id_kategori, nama_kategori');
+    const uploadRes = await uploadGearImageIfNeeded(data.imageUrl, data.qrCode, activeClient);
+    if (!uploadRes.ok) {
+      return { ok: false, error: uploadRes.error };
+    }
+    const finalImageUrl = uploadRes.data ?? data.imageUrl;
+
+    const { data: cats, error: catErr } = await activeClient
+      .from('categories')
+      .select('id_kategori, nama_kategori');
+
+    if (catErr) {
+      return {
+        ok: false,
+        error: formatSupabaseError(catErr, 'Gagal membaca kategori alat di Supabase.'),
+      };
+    }
+
     const catMap = new Map<string, number>(
       ((cats as { id_kategori: number; nama_kategori: string }[]) || []).map((c) => [
         c.nama_kategori,
@@ -188,44 +357,135 @@ export async function saveItemsList(items: GearItem[]): Promise<void> {
       ])
     );
 
-    for (const item of items) {
-      await supabaseClient.from('items').upsert({
-        id_item: item.id,
-        id_kategori: catMap.get(item.category) ?? null,
-        nama: item.name,
-        harga_sewa_harian: item.price,
-        satuan_durasi: item.unit,
-        is_flat: Boolean(item.isFlat),
-        stok_total: item.stock,
-        kode_qr: item.qrCode,
-        kondisi: item.condition,
-        foto_url: item.imageUrl,
-      });
+    const dbPayload = {
+      id_kategori: catMap.get(data.category) ?? null,
+      nama: data.name,
+      harga_sewa_harian: data.price,
+      satuan_durasi: data.unit,
+      is_flat: Boolean(data.isFlat),
+      stok_total: data.stock,
+      kode_qr: data.qrCode,
+      kondisi: data.condition,
+      foto_url: finalImageUrl,
+      is_active: data.isActive ?? true,
+    };
+
+    let savedId = existingId;
+    if (existingId !== undefined) {
+      const { error: updateErr } = await activeClient
+        .from('items')
+        .update(dbPayload)
+        .eq('id_item', existingId);
+      if (updateErr) {
+        return {
+          ok: false,
+          error: formatSupabaseError(updateErr, 'Gagal memperbarui data alat di Supabase.'),
+        };
+      }
+    } else {
+      const { data: inserted, error: insertErr } = await activeClient
+        .from('items')
+        .insert(dbPayload)
+        .select('id_item')
+        .single();
+      if (insertErr || !inserted) {
+        return {
+          ok: false,
+          error: formatSupabaseError(insertErr, 'Gagal menyimpan alat baru ke Supabase.'),
+        };
+      }
+      savedId = Number((inserted as { id_item: number }).id_item);
     }
-  } catch {
-    // Local storage already persisted
+
+    const savedItem: GearItem = {
+      ...data,
+      id: savedId as number,
+      imageUrl: finalImageUrl,
+      isActive: dbPayload.is_active,
+    };
+
+    const nextList =
+      existingId !== undefined
+        ? currentItems.map((it) => (it.id === existingId ? savedItem : it))
+        : [savedItem, ...currentItems];
+
+    writeLocal(STORAGE_KEYS.items, nextList);
+    return { ok: true, data: { savedItem, items: nextList } };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? `Gagal menyimpan data alat: ${err.message}`
+          : 'Gagal menyimpan data alat ke Supabase.',
+    };
   }
 }
 
-export async function deleteItemById(id: number, updatedList: GearItem[]): Promise<void> {
-  writeLocal(STORAGE_KEYS.items, updatedList);
-  if (!isSupabaseConfigured || !supabaseClient) return;
-  try {
-    await supabaseClient.from('items').delete().eq('id_item', id);
-  } catch {
-    // Local storage already persisted
+export async function setGearItemActiveStatus(
+  id: number,
+  isActive: boolean,
+  currentItems: GearItem[],
+  clientOverride?: typeof supabaseClient
+): Promise<StorageActionResult<GearItem[]>> {
+  const activeClient =
+    clientOverride !== undefined
+      ? clientOverride
+      : isSupabaseConfigured
+      ? supabaseClient
+      : null;
+
+  if (activeClient) {
+    try {
+      const { error } = await activeClient
+        .from('items')
+        .update({ is_active: isActive })
+        .eq('id_item', id);
+      if (error) {
+        return {
+          ok: false,
+          error: formatSupabaseError(
+            error,
+            isActive ? 'Gagal mengaktifkan alat di Supabase.' : 'Gagal mengarsipkan alat di Supabase.'
+          ),
+        };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? `Gagal mengubah status alat: ${err.message}`
+            : 'Gagal mengubah status alat di Supabase.',
+      };
+    }
   }
+
+  const updatedList = currentItems.map((it) => (it.id === id ? { ...it, isActive } : it));
+  writeLocal(STORAGE_KEYS.items, updatedList);
+  return { ok: true, data: updatedList };
 }
 
 export async function saveTransactionCreated(
   tx: RentalTransaction,
-  allTxs: RentalTransaction[]
-): Promise<void> {
+  allTxs: RentalTransaction[],
+  clientOverride?: typeof supabaseClient
+): Promise<StorageActionResult<void>> {
   const sanitizedAll = allTxs.map(sanitizeTransactionPrivacy);
-  writeLocal(STORAGE_KEYS.transactions, sanitizedAll);
-  if (!isSupabaseConfigured || !supabaseClient) return;
+  const activeClient =
+    clientOverride !== undefined
+      ? clientOverride
+      : isSupabaseConfigured
+      ? supabaseClient
+      : null;
+
+  if (!activeClient) {
+    writeLocal(STORAGE_KEYS.transactions, sanitizedAll);
+    return { ok: true };
+  }
+
   try {
-    await supabaseClient.from('rentals').insert({
+    const { error: rentalErr } = await activeClient.from('rentals').insert({
       id_rental: tx.id,
       customer_name: tx.customerName,
       customer_wa: tx.customerWa,
@@ -243,8 +503,16 @@ export async function saveTransactionCreated(
       sisa_tagihan: tx.remainingBalance,
       status: tx.status,
     });
+
+    if (rentalErr) {
+      return {
+        ok: false,
+        error: formatSupabaseError(rentalErr, 'Gagal menyimpan transaksi sewa ke Supabase.'),
+      };
+    }
+
     if (tx.lines.length > 0) {
-      await supabaseClient.from('rental_details').insert(
+      const { error: detailsErr } = await activeClient.from('rental_details').insert(
         tx.lines.map((l) => ({
           id_rental: tx.id,
           id_item: l.itemId,
@@ -257,56 +525,131 @@ export async function saveTransactionCreated(
           subtotal: l.lineTotal,
         }))
       );
+
+      if (detailsErr) {
+        return {
+          ok: false,
+          error: formatSupabaseError(
+            detailsErr,
+            'Gagal menyimpan rincian barang transaksi ke Supabase.'
+          ),
+        };
+      }
     }
-  } catch {
-    // Local storage already persisted
+
+    writeLocal(STORAGE_KEYS.transactions, sanitizedAll);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? `Gagal menyimpan transaksi: ${err.message}`
+          : 'Gagal menyimpan transaksi ke Supabase.',
+    };
   }
 }
 
 export async function saveTransactionPickup(
   updatedTx: RentalTransaction,
-  allTxs: RentalTransaction[]
-): Promise<void> {
-  writeLocal(STORAGE_KEYS.transactions, allTxs.map(sanitizeTransactionPrivacy));
-  if (!isSupabaseConfigured || !supabaseClient) return;
-  try {
-    await supabaseClient
-      .from('rentals')
-      .update({
-        status: updatedTx.status,
-      })
-      .eq('id_rental', updatedTx.id);
-  } catch {
-    // Local storage already persisted
+  allTxs: RentalTransaction[],
+  clientOverride?: typeof supabaseClient
+): Promise<StorageActionResult<void>> {
+  const activeClient =
+    clientOverride !== undefined
+      ? clientOverride
+      : isSupabaseConfigured
+      ? supabaseClient
+      : null;
+
+  if (activeClient) {
+    try {
+      const { error } = await activeClient
+        .from('rentals')
+        .update({ status: updatedTx.status })
+        .eq('id_rental', updatedTx.id);
+      if (error) {
+        return {
+          ok: false,
+          error: formatSupabaseError(error, 'Gagal memperbarui status serah terima di Supabase.'),
+        };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? `Gagal memperbarui status serah terima: ${err.message}`
+            : 'Gagal memperbarui status serah terima di Supabase.',
+      };
+    }
   }
+
+  writeLocal(STORAGE_KEYS.transactions, allTxs.map(sanitizeTransactionPrivacy));
+  return { ok: true };
 }
 
 export async function saveTransactionReturn(
   updatedTx: RentalTransaction,
-  allTxs: RentalTransaction[]
-): Promise<void> {
-  writeLocal(STORAGE_KEYS.transactions, allTxs.map(sanitizeTransactionPrivacy));
-  if (!isSupabaseConfigured || !supabaseClient || !updatedTx.returnRecord) return;
-  try {
-    await supabaseClient
-      .from('rentals')
-      .update({
-        status: updatedTx.status,
-        sisa_tagihan: 0,
-      })
-      .eq('id_rental', updatedTx.id);
-
-    await supabaseClient.from('returns').insert({
-      id_rental: updatedTx.id,
-      tgl_kembali_aktual: updatedTx.returnRecord.actualReturnDate,
-      kondisi_akhir: updatedTx.returnRecord.condition,
-      hari_telat: updatedTx.returnRecord.lateDays,
-      denda_keterlambatan: updatedTx.returnRecord.lateFine,
-      biaya_kerusakan: updatedTx.returnRecord.damageCost,
-      total_pelunasan: updatedTx.returnRecord.totalSettlementPaid,
-      catatan: updatedTx.returnRecord.notes,
-    });
-  } catch {
-    // Local storage already persisted
+  allTxs: RentalTransaction[],
+  clientOverride?: typeof supabaseClient
+): Promise<StorageActionResult<void>> {
+  if (!updatedTx.returnRecord) {
+    return { ok: false, error: 'Data pengembalian tidak lengkap.' };
   }
+
+  const activeClient =
+    clientOverride !== undefined
+      ? clientOverride
+      : isSupabaseConfigured
+      ? supabaseClient
+      : null;
+
+  if (activeClient) {
+    try {
+      const { error: rentalErr } = await activeClient
+        .from('rentals')
+        .update({
+          status: updatedTx.status,
+          sisa_tagihan: 0,
+        })
+        .eq('id_rental', updatedTx.id);
+
+      if (rentalErr) {
+        return {
+          ok: false,
+          error: formatSupabaseError(rentalErr, 'Gagal memperbarui status pengembalian di Supabase.'),
+        };
+      }
+
+      const { error: returnErr } = await activeClient.from('returns').insert({
+        id_rental: updatedTx.id,
+        tgl_kembali_aktual: updatedTx.returnRecord.actualReturnDate,
+        kondisi_akhir: updatedTx.returnRecord.condition,
+        hari_telat: updatedTx.returnRecord.lateDays,
+        denda_keterlambatan: updatedTx.returnRecord.lateFine,
+        biaya_kerusakan: updatedTx.returnRecord.damageCost,
+        total_pelunasan: updatedTx.returnRecord.totalSettlementPaid,
+        catatan: updatedTx.returnRecord.notes,
+      });
+
+      if (returnErr) {
+        return {
+          ok: false,
+          error: formatSupabaseError(returnErr, 'Gagal mencatat riwayat pengembalian di Supabase.'),
+        };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? `Gagal menyimpan pengembalian: ${err.message}`
+            : 'Gagal menyimpan pengembalian ke Supabase.',
+      };
+    }
+  }
+
+  writeLocal(STORAGE_KEYS.transactions, allTxs.map(sanitizeTransactionPrivacy));
+  return { ok: true };
 }

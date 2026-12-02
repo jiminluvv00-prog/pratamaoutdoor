@@ -94,7 +94,7 @@ export function calculateAvailableStockForRange(
   transactions: RentalTransaction[],
   cart: CartMap = {}
 ): number {
-  if (item.condition !== 'Baik') return 0;
+  if (item.condition !== 'Baik' || item.isActive === false) return 0;
   const booked = calculateBookedQuantityForRange(
     item.id,
     startDate,
@@ -111,7 +111,7 @@ export function calculateAvailableBeforeCart(
   endDate: string,
   transactions: RentalTransaction[]
 ): number {
-  if (item.condition !== 'Baik') return 0;
+  if (item.condition !== 'Baik' || item.isActive === false) return 0;
   const booked = calculateBookedQuantityForRange(
     item.id,
     startDate,

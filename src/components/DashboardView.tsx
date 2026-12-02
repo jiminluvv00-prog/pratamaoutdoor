@@ -40,7 +40,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
     }
 
-    const totalStock = items.reduce((sum, it) => sum + it.stock, 0);
+    const totalStock = items
+      .filter((it) => it.isActive !== false)
+      .reduce((sum, it) => sum + it.stock, 0);
     const availableUnits = Math.max(0, totalStock - unitsOut);
 
     // Top rented gear aggregation

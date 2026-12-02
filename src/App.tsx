@@ -6,8 +6,8 @@ import {
   Info,
   LogOut,
   PackageCheck,
+  RefreshCw,
   RotateCcw,
-  Search,
   ShoppingCart,
   Sparkles,
   Store,
@@ -33,13 +33,15 @@ import { PosCashierView } from './components/PosCashierView';
 import { ReturnsView } from './components/ReturnsView';
 import { SmartPackageView } from './components/SmartPackageView';
 import { SEED_GEAR_ITEMS, STORE_INFO } from './data/seedData';
+import { isSupabaseConfigured } from './lib/supabase';
+import { signOutStaffSession } from './services/authService';
 import {
-  deleteItemById,
   loadInitialData,
-  saveItemsList,
+  saveGearItem,
   saveTransactionCreated,
   saveTransactionPickup,
   saveTransactionReturn,
+  setGearItemActiveStatus,
 } from './services/storageService';
 import {
   AuthSession,
@@ -102,7 +104,8 @@ export default function App() {
   const [qrModalItem, setQrModalItem] = useState<GearItem | null>(null);
   const [gearFormOpen, setGearFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<GearItem | null>(null);
-  const [deletingItem, setDeletingItem] = useState<GearItem | null>(null);
+  const [archivingItem, setArchivingItem] = useState<GearItem | null>(null);
+  const [isRefreshingStock, setIsRefreshingStock] = useState(false);
   const [returnTx, setReturnTx] = useState<RentalTransaction | null>(null);
   const [initialReturnQr, setInitialReturnQr] = useState<string | undefined>(undefined);
   const [pickupTx, setPickupTx] = useState<RentalTransaction | null>(null);
@@ -137,6 +140,10 @@ export default function App() {
       setItems(res.items);
       setTransactions(res.transactions);
       setIsLoaded(true);
+      if (!res.ok && res.error) {
+        soundFx.play('err');
+        setToastMsg(res.error);
+      }
     });
     return () => {
       active = false;
@@ -183,6 +190,11 @@ export default function App() {
     [transactions]
   );
 
+  const activeItems = useMemo(
+    () => items.filter((it) => it.isActive !== false),
+    [items]
+  );
+
   const handleLogin = (newSession: AuthSession) => {
     setSession(newSession);
     try {
@@ -204,6 +216,9 @@ export default function App() {
 
   const handleLogout = () => {
     soundFx.play('out');
+    if (!session?.isDemo) {
+      void signOutStaffSession();
+    }
     setSession(null);
     setCart({});
     setVerifiedCartItemIds([]);
@@ -214,12 +229,23 @@ export default function App() {
     }
   };
 
-  const handleDateSearch = () => {
-    if (endDate < startDate) {
-      setEndDate(startDate);
+  const handleRefreshStockFromServer = async () => {
+    if (session?.isDemo || !isSupabaseConfigured || isRefreshingStock) return;
+    setIsRefreshingStock(true);
+    try {
+      const res = await loadInitialData();
+      if (!res.ok) {
+        soundFx.play('err');
+        showToast(res.error || 'Gagal menyegarkan data stok dari Supabase.');
+        return;
+      }
+      setItems(res.items);
+      setTransactions(res.transactions);
+      soundFx.play('search');
+      showToast('Data stok & transaksi disegarkan dari Supabase.');
+    } finally {
+      setIsRefreshingStock(false);
     }
-    soundFx.play('search');
-    showToast(`Ketersediaan stok diperbarui untuk ${days} hari sewa.`);
   };
 
   const handleAddToCart = (itemId: number, markQrVerified = false): boolean => {
@@ -325,19 +351,19 @@ export default function App() {
     );
   };
 
-  const handleCheckout = (payload: {
+  const handleCheckout = async (payload: {
     customerName: string;
     customerWa: string;
     identityType: IdentityType;
     paymentMethod: PaymentMethod;
     checkoutMode: CheckoutFlowMode;
     qrVerified: boolean;
-  }): boolean => {
-    const totals = calculateCartTotals(cart, items, days, payload.paymentMethod);
+  }): Promise<boolean> => {
+    const totals = calculateCartTotals(cart, activeItems, days, payload.paymentMethod);
     if (totals.lines.length === 0) return false;
 
     for (const line of totals.lines) {
-      const gear = items.find((it) => it.id === line.itemId);
+      const gear = activeItems.find((it) => it.id === line.itemId);
       if (!gear) continue;
       const maxAvail = calculateAvailableBeforeCart(gear, startDate, endDate, transactions);
       if (line.qty > maxAvail) {
@@ -379,10 +405,16 @@ export default function App() {
     };
 
     const nextTxs = [newTx, ...transactions];
-    setTransactions(nextTxs);
     if (!session?.isDemo) {
-      saveTransactionCreated(newTx, nextTxs);
+      const saveRes = await saveTransactionCreated(newTx, nextTxs);
+      if (!saveRes.ok) {
+        soundFx.play('err');
+        showToast(saveRes.error || 'Gagal menyimpan transaksi ke Supabase.');
+        return false;
+      }
     }
+
+    setTransactions(nextTxs);
     setCart({});
     setVerifiedCartItemIds([]);
     soundFx.play('cash');
@@ -395,7 +427,7 @@ export default function App() {
     return true;
   };
 
-  const handleConfirmBookingPickup = (txId: string) => {
+  const handleConfirmBookingPickup = async (txId: string) => {
     let updatedTx: RentalTransaction | null = null;
     const nextTxs = transactions.map((tx) => {
       if (tx.id !== txId) return tx;
@@ -407,15 +439,22 @@ export default function App() {
       };
       return updatedTx;
     });
-    setTransactions(nextTxs);
+
     if (updatedTx && !session?.isDemo) {
-      saveTransactionPickup(updatedTx, nextTxs);
+      const res = await saveTransactionPickup(updatedTx, nextTxs);
+      if (!res.ok) {
+        soundFx.play('err');
+        showToast(res.error || 'Gagal memperbarui status serah terima di Supabase.');
+        return;
+      }
     }
+
+    setTransactions(nextTxs);
     soundFx.play('pop');
     showToast(`Serah terima QR ${txId} selesai. Status kini Sedang Disewa.`);
   };
 
-  const handleConfirmReturn = (payload: {
+  const handleConfirmReturn = async (payload: {
     txId: string;
     actualReturnDate: string;
     condition: ReturnCondition;
@@ -446,42 +485,91 @@ export default function App() {
       return updatedTx;
     });
 
-    setTransactions(nextTxs);
     if (updatedTx && !session?.isDemo) {
-      saveTransactionReturn(updatedTx, nextTxs);
+      const res = await saveTransactionReturn(updatedTx, nextTxs);
+      if (!res.ok) {
+        soundFx.play('err');
+        showToast(res.error || 'Gagal menyimpan data pengembalian ke Supabase.');
+        return;
+      }
     }
+
+    setTransactions(nextTxs);
     soundFx.play('cash');
     showToast(`Pengembalian ${payload.txId} terverifikasi QR & stok dipulihkan.`);
   };
 
-  const handleSaveGearItem = (data: Omit<GearItem, 'id'>, existingId?: number) => {
-    let nextList: GearItem[];
-    if (existingId !== undefined) {
-      nextList = items.map((it) => (it.id === existingId ? { ...data, id: existingId } : it));
-      showToast(`${data.name} berhasil diperbarui.`);
-    } else {
-      const nextId = items.reduce((m, it) => Math.max(m, it.id), 0) + 1;
-      nextList = [{ ...data, id: nextId }, ...items];
-      showToast(`${data.name} ditambahkan ke katalog.`);
+  const handleSaveGearItem = async (
+    data: Omit<GearItem, 'id'>,
+    existingId?: number
+  ): Promise<boolean> => {
+    if (session?.isDemo) {
+      let nextList: GearItem[];
+      if (existingId !== undefined) {
+        nextList = items.map((it) => (it.id === existingId ? { ...data, id: existingId } : it));
+        showToast(`${data.name} berhasil diperbarui (simulasi).`);
+      } else {
+        const nextId = items.reduce((m, it) => Math.max(m, it.id), 0) + 1;
+        nextList = [{ ...data, id: nextId, isActive: data.isActive ?? true }, ...items];
+        showToast(`${data.name} ditambahkan ke katalog (simulasi).`);
+      }
+      setItems(nextList);
+      soundFx.play('add');
+      return true;
     }
-    setItems(nextList);
-    if (!session?.isDemo) {
-      saveItemsList(nextList);
+
+    const res = await saveGearItem(data, existingId, items);
+    if (!res.ok || !res.data) {
+      soundFx.play('err');
+      showToast(res.error || 'Gagal menyimpan data alat ke Supabase.');
+      return false;
     }
+
+    setItems(res.data.items);
     soundFx.play('add');
+    showToast(
+      existingId !== undefined
+        ? `${data.name} berhasil diperbarui.`
+        : `${data.name} ditambahkan ke katalog.`
+    );
+    return true;
   };
 
-  const handleConfirmDeleteItem = () => {
-    if (!deletingItem) return;
-    const target = deletingItem;
-    const nextList = items.filter((it) => it.id !== target.id);
-    setItems(nextList);
-    if (!session?.isDemo) {
-      deleteItemById(target.id, nextList);
+  const handleConfirmToggleArchiveItem = async () => {
+    if (!archivingItem) return;
+    const target = archivingItem;
+    const nextActive = target.isActive === false;
+
+    if (session?.isDemo) {
+      const nextList = items.map((it) =>
+        it.id === target.id ? { ...it, isActive: nextActive } : it
+      );
+      setItems(nextList);
+      setArchivingItem(null);
+      soundFx.play('tap');
+      showToast(
+        nextActive
+          ? `${target.name} diaktifkan kembali (simulasi).`
+          : `${target.name} diarsipkan dari katalog (simulasi).`
+      );
+      return;
     }
-    setDeletingItem(null);
+
+    const res = await setGearItemActiveStatus(target.id, nextActive, items);
+    if (!res.ok || !res.data) {
+      soundFx.play('err');
+      showToast(res.error || 'Gagal memperbarui status arsip alat di Supabase.');
+      return;
+    }
+
+    setItems(res.data);
+    setArchivingItem(null);
     soundFx.play('tap');
-    showToast(`${target.name} dihapus dari katalog.`);
+    showToast(
+      nextActive
+        ? `${target.name} diaktifkan kembali.`
+        : `${target.name} diarsipkan (riwayat transaksi tetap aman).`
+    );
   };
 
   const handleLoadDemoSample = () => {
@@ -583,7 +671,7 @@ export default function App() {
   }[] = [
     { id: 'catalog', label: 'Produk', icon: <Store className="w-3.5 h-3.5" /> },
     { id: 'pos', label: 'Sewa (Kasir)', icon: <ShoppingCart className="w-3.5 h-3.5" /> },
-    { id: 'ai', label: 'AI Paket', icon: <Sparkles className="w-3.5 h-3.5" /> },
+    { id: 'ai', label: 'Paket Cerdas', icon: <Sparkles className="w-3.5 h-3.5" /> },
     {
       id: 'returns',
       label: 'Pengembalian',
@@ -757,9 +845,20 @@ export default function App() {
 
         {/* Date Bar for Anti-Double Booking (shown on operational tabs) */}
         {(activeTab === 'catalog' || activeTab === 'pos' || activeTab === 'ai') && (
-          <div className="bg-white border border-[#dde8e3] border-t-[3px] border-t-[#7ecfb8] rounded-[14px] p-3.5 mb-4 shadow-xs grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end no-print">
-            <div className="sm:col-span-3 text-[13px] font-semibold text-[#12261d] -mb-0.5">
-              Untuk memulai peminjaman, pilih tanggal lalu klik tombol Cari.
+          <div
+            className={`bg-white border border-[#dde8e3] border-t-[3px] border-t-[#7ecfb8] rounded-[14px] p-3.5 mb-4 shadow-xs grid grid-cols-1 ${
+              !session.isDemo && isSupabaseConfigured
+                ? 'sm:grid-cols-[1fr_1fr_auto]'
+                : 'sm:grid-cols-2'
+            } gap-3 items-end no-print`}
+          >
+            <div
+              className={`${
+                !session.isDemo && isSupabaseConfigured ? 'sm:col-span-3' : 'sm:col-span-2'
+              } text-[13px] font-semibold text-[#12261d] -mb-0.5`}
+            >
+              Pilih tanggal pinjam &amp; selesai — ketersediaan stok dihitung otomatis ({days}{' '}
+              hari).
             </div>
             <div>
               <label
@@ -806,14 +905,17 @@ export default function App() {
               />
             </div>
 
-            <button
-              type="button"
-              onClick={handleDateSearch}
-              className="px-6 py-2.5 rounded-[10px] bg-[#1f5ea8] hover:bg-[#194f8f] text-white font-bold text-[13.5px] inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-            >
-              <Search className="w-4 h-4" />
-              <span>Cari</span>
-            </button>
+            {!session.isDemo && isSupabaseConfigured && (
+              <button
+                type="button"
+                disabled={isRefreshingStock}
+                onClick={() => void handleRefreshStockFromServer()}
+                className="px-4 py-2.5 rounded-[10px] border border-[#7ecfb8] bg-[#e4f3ed] hover:bg-[#d2ece1] text-[#0e4a38] font-bold text-[13px] inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 ${isRefreshingStock ? 'animate-spin' : ''}`} />
+                <span>{isRefreshingStock ? 'Menyegarkan...' : 'Refresh Stok'}</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -844,13 +946,13 @@ export default function App() {
                   setEditingItem(it);
                   setGearFormOpen(true);
                 }}
-                onDeleteItem={(it) => setDeletingItem(it)}
+                onToggleArchiveItem={(it) => setArchivingItem(it)}
               />
             )}
 
             {activeTab === 'pos' && (
               <PosCashierView
-                items={items}
+                items={activeItems}
                 transactions={transactions}
                 cart={cart}
                 verifiedItemIds={verifiedCartItemIds}
@@ -867,7 +969,7 @@ export default function App() {
 
             {activeTab === 'ai' && (
               <SmartPackageView
-                items={items}
+                items={activeItems}
                 transactions={transactions}
                 startDate={startDate}
                 endDate={endDate}
@@ -948,36 +1050,55 @@ export default function App() {
         onConfirmReturn={handleConfirmReturn}
       />
 
-      {/* Delete Confirmation Modal */}
-      {deletingItem && (
+      {/* Archive / Restore Confirmation Modal */}
+      {archivingItem && (
         <div
           className="fixed inset-0 z-50 bg-[#0b2317]/60 grid place-items-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Konfirmasi Hapus Alat"
+          aria-label={
+            archivingItem.isActive === false
+              ? 'Konfirmasi Aktifkan Alat'
+              : 'Konfirmasi Arsipkan Alat'
+          }
         >
-          <div className="w-full max-w-[380px] bg-white rounded-[16px] p-5 shadow-2xl">
+          <div className="w-full max-w-[390px] bg-white rounded-[16px] p-5 shadow-2xl">
             <h3 className="m-0 text-[17px] font-extrabold text-[#12261d]">
-              Hapus Alat dari Katalog?
+              {archivingItem.isActive === false
+                ? 'Aktifkan Kembali Alat?'
+                : 'Arsipkan Alat dari Katalog?'}
             </h3>
-            <p className="text-[13.5px] text-[#6c7673] mt-2 mb-4">
-              Anda akan menghapus <strong className="text-[#12261d]">{deletingItem.name}</strong>{' '}
-              (<span className="font-mono-num">{deletingItem.qrCode}</span>).
+            <p className="text-[13.5px] text-[#6c7673] mt-2 mb-4 leading-relaxed">
+              {archivingItem.isActive === false ? (
+                <>
+                  <strong className="text-[#12261d]">{archivingItem.name}</strong> (
+                  <span className="font-mono-num">{archivingItem.qrCode}</span>) akan muncul kembali
+                  di katalog sewa aktif.
+                </>
+              ) : (
+                <>
+                  <strong className="text-[#12261d]">{archivingItem.name}</strong> (
+                  <span className="font-mono-num">{archivingItem.qrCode}</span>) akan disembunyikan
+                  dari sewa baru tanpa menghapus riwayat transaksi sebelumnya.
+                </>
+              )}
             </p>
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setDeletingItem(null)}
+                onClick={() => setArchivingItem(null)}
                 className="flex-1 py-2 px-3 rounded-[10px] border border-[#dde8e3] font-bold text-[#12261d] cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
-                onClick={handleConfirmDeleteItem}
-                className="flex-1 py-2 px-3 rounded-[10px] bg-[#b91c1c] text-white font-bold cursor-pointer hover:brightness-95"
+                onClick={() => void handleConfirmToggleArchiveItem()}
+                className={`flex-1 py-2 px-3 rounded-[10px] text-white font-bold cursor-pointer hover:brightness-95 ${
+                  archivingItem.isActive === false ? 'bg-[#2a7a5a]' : 'bg-[#b45309]'
+                }`}
               >
-                Ya, Hapus
+                {archivingItem.isActive === false ? 'Ya, Aktifkan' : 'Ya, Arsipkan'}
               </button>
             </div>
           </div>

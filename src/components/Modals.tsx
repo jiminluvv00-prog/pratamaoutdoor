@@ -1,7 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { Camera, CheckCircle2, Download, MessageCircle, Printer, QrCode, X } from 'lucide-react';
-import { GEAR_CATEGORIES, STORE_INFO } from '../data/seedData';
+import {
+  Camera,
+  Check,
+  CheckCircle2,
+  Download,
+  ImagePlus,
+  Images,
+  Link2,
+  MessageCircle,
+  Printer,
+  QrCode,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import { GEAR_CATEGORIES, SEED_GEAR_ITEMS, STORE_INFO } from '../data/seedData';
+import { compressImageFileToDataUrl } from '../utils/imageUpload';
 import {
   DurationUnit,
   GearCategory,
@@ -278,7 +292,7 @@ interface GearFormModalProps {
   isOpen: boolean;
   editingItem: GearItem | null;
   onClose: () => void;
-  onSave: (data: Omit<GearItem, 'id'>, existingId?: number) => void;
+  onSave: (data: Omit<GearItem, 'id'>, existingId?: number) => Promise<boolean> | boolean;
 }
 
 export const GearFormModal: React.FC<GearFormModalProps> = ({
@@ -295,9 +309,16 @@ export const GearFormModal: React.FC<GearFormModalProps> = ({
   const [stock, setStock] = useState(5);
   const [qrCode, setQrCode] = useState('');
   const [condition, setCondition] = useState<GearCondition>('Baik');
-  const [imageUrl, setImageUrl] = useState('/images/gear/item-1.jpg');
+  const [imageUrl, setImageUrl] = useState('');
+  const [photoTab, setPhotoTab] = useState<'upload' | 'gallery' | 'url'>('upload');
+  const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [photoError, setPhotoError] = useState('');
 
   useEffect(() => {
+    setPhotoError('');
+    setIsProcessingPhoto(false);
+    setIsSaving(false);
     if (editingItem) {
       setName(editingItem.name);
       setCategory(editingItem.category);
@@ -308,6 +329,13 @@ export const GearFormModal: React.FC<GearFormModalProps> = ({
       setQrCode(editingItem.qrCode);
       setCondition(editingItem.condition);
       setImageUrl(editingItem.imageUrl);
+      if (editingItem.imageUrl.startsWith('data:image/')) {
+        setPhotoTab('upload');
+      } else if (SEED_GEAR_ITEMS.some((g) => g.imageUrl === editingItem.imageUrl)) {
+        setPhotoTab('gallery');
+      } else {
+        setPhotoTab('url');
+      }
     } else {
       setName('');
       setCategory('Tenda');
@@ -317,30 +345,59 @@ export const GearFormModal: React.FC<GearFormModalProps> = ({
       setStock(4);
       setQrCode(`PO-NEW-${String(Math.floor(100 + Math.random() * 899))}`);
       setCondition('Baik');
-      setImageUrl('/images/gear/item-1.jpg');
+      setImageUrl('');
+      setPhotoTab('upload');
     }
   }, [editingItem, isOpen]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setPhotoError('');
+    setIsProcessingPhoto(true);
+    try {
+      const compressed = await compressImageFileToDataUrl(file, {
+        maxDimension: 640,
+        quality: 0.78,
+      });
+      setImageUrl(compressed);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Gagal memproses foto.');
+    } finally {
+      setIsProcessingPhoto(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !qrCode.trim()) return;
-    onSave(
-      {
-        name: name.trim(),
-        category,
-        price: Math.max(1000, Number(price) || 1000),
-        unit,
-        isFlat,
-        stock: Math.max(0, Number(stock) || 0),
-        qrCode: qrCode.trim().toUpperCase(),
-        condition,
-        imageUrl: imageUrl.trim() || '/images/gear/item-1.jpg',
-      },
-      editingItem?.id
-    );
-    onClose();
+    if (!name.trim() || !qrCode.trim() || isProcessingPhoto || isSaving) return;
+    setIsSaving(true);
+    try {
+      const ok = await onSave(
+        {
+          name: name.trim(),
+          category,
+          price: Math.max(1000, Number(price) || 1000),
+          unit,
+          isFlat,
+          stock: Math.max(0, Number(stock) || 0),
+          qrCode: qrCode.trim().toUpperCase(),
+          condition,
+          imageUrl: imageUrl.trim(),
+          isActive: editingItem?.isActive ?? true,
+        },
+        editingItem?.id
+      );
+      if (ok) {
+        onClose();
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -486,62 +543,209 @@ export const GearFormModal: React.FC<GearFormModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="gear-condition"
-                className="block text-[12px] font-semibold text-[#6c7673] mb-1"
-              >
-                Kondisi Alat
-              </label>
-              <select
-                id="gear-condition"
-                value={condition}
-                onChange={(e) => setCondition(e.target.value as GearCondition)}
-                className="w-full rounded-[10px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
-              >
-                <option value="Baik">Baik (Siap Sewa)</option>
-                <option value="Perawatan">Perawatan</option>
-                <option value="Rusak">Rusak</option>
-              </select>
-            </div>
-            <div>
-              <label
-                htmlFor="gear-image"
-                className="block text-[12px] font-semibold text-[#6c7673] mb-1"
-              >
-                Foto Produk
-              </label>
-              <div className="flex items-center gap-2">
-                <GearImage
-                  src={imageUrl}
-                  alt="Preview foto alat"
-                  className="w-9 h-9 rounded-[8px] object-cover shrink-0 bg-[#082917] border border-[#dde8e3]"
-                />
-                <select
-                  id="gear-image"
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  className="w-full rounded-[10px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
-                >
-                  <option value="/images/gear/item-1.jpg">Tenda LWY 4P</option>
-                  <option value="/images/gear/item-2.jpg">Tenda Ultra Light 2P</option>
-                  <option value="/images/gear/item-3.jpg">Tas Carrier 65L</option>
-                  <option value="/images/gear/item-4.jpg">Kompor Bunga</option>
-                  <option value="/images/gear/item-5.jpg">Nesting</option>
-                  <option value="/images/gear/item-6.jpg">Gas Isi Ulang</option>
-                  <option value="/images/gear/item-7.jpg">Flysheet 3x4</option>
-                  <option value="/images/gear/item-8.jpg">Matras</option>
-                  <option value="/images/gear/item-9.jpg">Hammock</option>
-                  <option value="/images/gear/item-10.jpg">Meja Lipat</option>
-                  <option value="/images/gear/item-11.jpg">Kursi Lipat</option>
-                  <option value="/images/gear/item-12.jpg">Tracking Pole</option>
-                  <option value="/images/gear/item-13.jpg">Lampu Tenda Kotak</option>
-                  <option value="/images/gear/item-14.jpg">Lampu Tenda Bulat</option>
-                  <option value="/images/gear/item-15.jpg">Head Lamp</option>
-                </select>
+          <div>
+            <label
+              htmlFor="gear-condition"
+              className="block text-[12px] font-semibold text-[#6c7673] mb-1"
+            >
+              Kondisi Alat
+            </label>
+            <select
+              id="gear-condition"
+              value={condition}
+              onChange={(e) => setCondition(e.target.value as GearCondition)}
+              className="w-full rounded-[10px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
+            >
+              <option value="Baik">Baik (Siap Sewa)</option>
+              <option value="Perawatan">Perawatan</option>
+              <option value="Rusak">Rusak</option>
+            </select>
+          </div>
+
+          <div className="rounded-[12px] border border-[#dde8e3] bg-[#f8fbf9] p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {imageUrl.trim() ? (
+                  <GearImage
+                    src={imageUrl}
+                    alt={name.trim() || 'Preview foto alat'}
+                    className="w-14 h-14 rounded-[10px] object-cover shrink-0 bg-[#082917] border border-[#dde8e3]"
+                  />
+                ) : (
+                  <div
+                    aria-label="Belum ada foto produk"
+                    className="w-14 h-14 rounded-[10px] border border-dashed border-[#7ecfb8] bg-[#e4f3ed]/60 text-[#0e4a38] grid place-items-center shrink-0"
+                  >
+                    <ImagePlus className="w-5 h-5 opacity-80" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-bold text-[#12261d]">Foto Produk</div>
+                </div>
               </div>
+              {imageUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageUrl('');
+                    setPhotoError('');
+                  }}
+                  aria-label="Hapus foto produk"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#dde8e3] bg-white text-[11.5px] font-semibold text-[#6c7673] hover:text-[#b91c1c] hover:border-[#fecaca] cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Hapus
+                </button>
+              )}
             </div>
+
+            <div
+              className="grid grid-cols-3 gap-1 rounded-[10px] bg-[#e4f3ed]/70 p-1"
+              role="tablist"
+              aria-label="Sumber foto produk"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={photoTab === 'upload'}
+                onClick={() => setPhotoTab('upload')}
+                className={`py-1.5 px-2 rounded-[8px] text-[12px] font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  photoTab === 'upload'
+                    ? 'bg-white text-[#0e4a38] shadow-xs'
+                    : 'text-[#4c6158] hover:text-[#0e4a38]'
+                }`}
+              >
+                <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+                <span>Upload</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={photoTab === 'gallery'}
+                onClick={() => setPhotoTab('gallery')}
+                className={`py-1.5 px-2 rounded-[8px] text-[12px] font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  photoTab === 'gallery'
+                    ? 'bg-white text-[#0e4a38] shadow-xs'
+                    : 'text-[#4c6158] hover:text-[#0e4a38]'
+                }`}
+              >
+                <Images className="w-3.5 h-3.5 shrink-0" />
+                <span>Galeri</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={photoTab === 'url'}
+                onClick={() => setPhotoTab('url')}
+                className={`py-1.5 px-2 rounded-[8px] text-[12px] font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  photoTab === 'url'
+                    ? 'bg-white text-[#0e4a38] shadow-xs'
+                    : 'text-[#4c6158] hover:text-[#0e4a38]'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Link URL</span>
+              </button>
+            </div>
+
+            {photoTab === 'upload' && (
+              <div>
+                <label
+                  htmlFor="gear-image-upload"
+                  className="flex flex-col items-center justify-center gap-1 rounded-[10px] border border-dashed border-[#7ecfb8] bg-white px-3 py-3.5 text-center cursor-pointer hover:bg-[#f4f8f6] transition"
+                >
+                  <div className="w-8 h-8 rounded-full bg-[#e4f3ed] text-[#0e4a38] grid place-items-center">
+                    <ImagePlus className="w-4 h-4" />
+                  </div>
+                  <span className="text-[12.5px] font-bold text-[#0e4a38]">
+                    {isProcessingPhoto
+                      ? 'Memproses foto...'
+                      : imageUrl.startsWith('data:image/')
+                      ? 'Ganti Foto dari Galeri HP / Komputer'
+                      : 'Pilih Foto dari Galeri HP / Komputer'}
+                  </span>
+                  <span className="text-[11px] text-[#6c7673]">
+                    JPG, PNG, atau WebP • Otomatis disesuaikan ukurannya
+                  </span>
+                </label>
+                <input
+                  id="gear-image-upload"
+                  type="file"
+                  accept="image/*"
+                  disabled={isProcessingPhoto}
+                  onChange={handlePhotoUpload}
+                  className="sr-only"
+                />
+              </div>
+            )}
+
+            {photoTab === 'gallery' && (
+              <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 max-h-[148px] overflow-y-auto p-0.5">
+                {SEED_GEAR_ITEMS.map((preset) => {
+                  const isSelected = imageUrl === preset.imageUrl;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setImageUrl(preset.imageUrl);
+                        setPhotoError('');
+                      }}
+                      title={preset.name}
+                      aria-label={`Pilih foto ${preset.name}`}
+                      aria-pressed={isSelected}
+                      className={`relative aspect-square rounded-[8px] overflow-hidden border-2 bg-[#082917] cursor-pointer transition ${
+                        isSelected
+                          ? 'border-[#2f8060] ring-2 ring-[#2f8060]/30'
+                          : 'border-[#dde8e3] hover:border-[#7ecfb8]'
+                      }`}
+                    >
+                      <GearImage
+                        src={preset.imageUrl}
+                        alt={preset.name}
+                        className="w-full h-full object-cover block"
+                      />
+                      {isSelected && (
+                        <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#2f8060] text-white grid place-items-center shadow-xs">
+                          <Check className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {photoTab === 'url' && (
+              <div>
+                <label
+                  htmlFor="gear-image-url"
+                  className="block text-[11.5px] font-semibold text-[#6c7673] mb-1"
+                >
+                  Alamat URL Gambar (Opsional)
+                </label>
+                <input
+                  id="gear-image-url"
+                  type="url"
+                  value={imageUrl.startsWith('data:image/') ? '' : imageUrl}
+                  onChange={(e) => {
+                    setImageUrl(e.target.value);
+                    setPhotoError('');
+                  }}
+                  placeholder="https://contoh.com/foto-jaket.jpg"
+                  className="w-full rounded-[10px] border border-[#dde8e3] bg-white px-3 py-2 text-[12.5px] outline-none focus:border-[#2f8060]"
+                />
+              </div>
+            )}
+
+            {photoError && (
+              <div
+                role="alert"
+                className="rounded-lg bg-[#fef2f2] border border-[#fecaca] px-2.5 py-1.5 text-[11.5px] font-medium text-[#b91c1c]"
+              >
+                {photoError}
+              </div>
+            )}
           </div>
 
           <div className="pt-2 flex gap-2">
@@ -554,10 +758,11 @@ export const GearFormModal: React.FC<GearFormModalProps> = ({
             </button>
             <button
               type="submit"
-              className="flex-1 py-2.5 px-4 rounded-[10px] font-bold text-white cursor-pointer hover:brightness-95"
+              disabled={isProcessingPhoto || isSaving}
+              className="flex-1 py-2.5 px-4 rounded-[10px] font-bold text-white cursor-pointer hover:brightness-95 disabled:opacity-60"
               style={{ background: 'linear-gradient(135deg, #2a7a5a, #44a585)' }}
             >
-              Simpan Alat
+              {isProcessingPhoto ? 'Memproses Foto...' : isSaving ? 'Menyimpan...' : 'Simpan Alat'}
             </button>
           </div>
         </form>

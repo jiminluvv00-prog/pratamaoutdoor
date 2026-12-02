@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { KeyRound, ShieldCheck, UserCheck, UserPlus, Users, X } from 'lucide-react';
+import { isSupabaseConfigured } from '../lib/supabase';
 import {
   createStaffDirectlyByOwner,
-  getStoreAuthCode,
+  hasConfiguredStoreAuthCode,
   loadStaffAccounts,
   setStoreAuthCode,
   toggleStaffActiveByOwner,
@@ -30,7 +31,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
   // Owner staff management
   const [accounts, setAccounts] = useState<StaffAccount[]>([]);
-  const [storeCode, setStoreCode] = useState(getStoreAuthCode());
+  const [storeCode, setStoreCode] = useState('');
+  const [storeCodeConfigured, setStoreCodeConfigured] = useState(false);
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffUser, setNewStaffUser] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
@@ -51,9 +53,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     if (session.isDemo) {
       setAccounts([]);
       setStoreCode('');
+      setStoreCodeConfigured(false);
       return;
     }
-    setStoreCode(getStoreAuthCode());
+    setStoreCode('');
+    setStoreCodeConfigured(hasConfiguredStoreAuthCode());
     if (session.role === 'pemilik') {
       void loadStaffAccounts().then(setAccounts);
     }
@@ -115,10 +119,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setAccounts(res.accounts);
   };
 
-  const handleSaveStoreCode = () => {
-    const saved = setStoreAuthCode(storeCode);
-    setStoreCode(saved);
-    setMsg(`Kode Otorisasi Toko diperbarui menjadi ${saved}.`);
+  const handleSaveStoreCode = async () => {
+    setErr('');
+    setMsg('');
+    const res = await setStoreAuthCode(storeCode);
+    if (!res.ok) {
+      setErr(res.error || 'Gagal menyimpan Kode Otorisasi Toko.');
+      return;
+    }
+    setStoreCode('');
+    setStoreCodeConfigured(true);
+    setMsg('Kode Otorisasi Toko berhasil diperbarui (disimpan dalam bentuk hash aman).');
   };
 
   return (
@@ -296,21 +307,27 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         ) : (
           <div className="space-y-4">
             {/* Store Auth Code Setting */}
-            <div className="p-3 rounded-[12px] bg-[#f4f8f6] border border-[#dde8e3]">
-              <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-[#0e4a38] mb-1.5">
-                <ShieldCheck className="w-4 h-4" />
-                Kode Otorisasi Pendaftaran Staf Baru
+            <div className="p-3 rounded-[12px] bg-[#f4f8f6] border border-[#dde8e3] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-[#0e4a38]">
+                  <ShieldCheck className="w-4 h-4" />
+                  Kode Otorisasi Pendaftaran Staf Baru
+                </div>
+                <span className="text-[11px] font-semibold text-[#6c7673]">
+                  {storeCodeConfigured ? 'Sudah diatur' : 'Belum diatur'}
+                </span>
               </div>
               <div className="flex gap-2">
                 <input
                   type="text"
+                  placeholder="Masukkan kode baru (min. 6 karakter)"
                   value={storeCode}
                   onChange={(e) => setStoreCode(e.target.value.toUpperCase())}
                   className="flex-1 rounded-[9px] border border-[#dde8e3] bg-white px-3 py-1.5 text-[13px] font-mono-num font-bold outline-none focus:border-[#2f8060]"
                 />
                 <button
                   type="button"
-                  onClick={handleSaveStoreCode}
+                  onClick={() => void handleSaveStoreCode()}
                   className="px-3 py-1.5 rounded-[9px] bg-[#e4f3ed] text-[#0e4a38] text-[12px] font-bold hover:bg-[#d2ece1] cursor-pointer whitespace-nowrap"
                 >
                   Simpan Kode
@@ -352,68 +369,76 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               ))}
             </div>
 
-            {/* Direct Add Staff Form */}
-            <form
-              onSubmit={handleAddStaff}
-              className="p-3 rounded-[12px] border border-dashed border-[#7ecfb8] space-y-2"
-            >
-              <div className="text-[12.5px] font-bold text-[#0e4a38] flex items-center gap-1.5">
-                <UserPlus className="w-4 h-4" />
-                Tambah Akun Staf Langsung
+            {/* Direct Add Staff Form (offline only) or Supabase OTP guidance */}
+            {isSupabaseConfigured ? (
+              <div className="p-3 rounded-[12px] border border-dashed border-[#7ecfb8] bg-[#f4f8f6] text-[12px] text-[#4c6158] leading-relaxed">
+                Pada Mode Asli Supabase, staf baru mendaftar mandiri melalui menu{' '}
+                <strong className="text-[#0e4a38]">Daftar Akun</strong> dengan verifikasi OTP email
+                serta Kode Otorisasi Toko di atas.
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  required
-                  placeholder="Nama Lengkap"
-                  value={newStaffName}
-                  onChange={(e) => setNewStaffName(e.target.value)}
-                  className="rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Username"
-                  value={newStaffUser}
-                  onChange={(e) => setNewStaffUser(e.target.value)}
-                  className="rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
-                />
-                <input
-                  type="email"
-                  required
-                  placeholder="Email staf"
-                  value={newStaffEmail}
-                  onChange={(e) => setNewStaffEmail(e.target.value)}
-                  className="rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
-                />
-                <select
-                  value={newStaffRole}
-                  onChange={(e) => setNewStaffRole(e.target.value as UserRole)}
-                  className="rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
-                >
-                  <option value="kasir">Kasir</option>
-                  <option value="pemilik">Pemilik Toko</option>
-                </select>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  required
-                  placeholder="Kata sandi awal (min. 6)"
-                  value={newStaffPass}
-                  onChange={(e) => setNewStaffPass(e.target.value)}
-                  className="flex-1 rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
-                />
-                <button
-                  type="submit"
-                  className="px-3.5 py-1.5 rounded-[8px] text-white font-bold text-[12px] inline-flex items-center gap-1 cursor-pointer hover:brightness-95 whitespace-nowrap"
-                  style={{ background: 'linear-gradient(135deg, #2a7a5a, #44a585)' }}
-                >
-                  <UserCheck className="w-3.5 h-3.5" />
-                  Buat Akun
-                </button>
-              </div>
-            </form>
+            ) : (
+              <form
+                onSubmit={handleAddStaff}
+                className="p-3 rounded-[12px] border border-dashed border-[#7ecfb8] space-y-2"
+              >
+                <div className="text-[12.5px] font-bold text-[#0e4a38] flex items-center gap-1.5">
+                  <UserPlus className="w-4 h-4" />
+                  Tambah Akun Staf Langsung
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nama Lengkap"
+                    value={newStaffName}
+                    onChange={(e) => setNewStaffName(e.target.value)}
+                    className="rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Username"
+                    value={newStaffUser}
+                    onChange={(e) => setNewStaffUser(e.target.value)}
+                    className="rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
+                  />
+                  <input
+                    type="email"
+                    required
+                    placeholder="Email staf"
+                    value={newStaffEmail}
+                    onChange={(e) => setNewStaffEmail(e.target.value)}
+                    className="rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
+                  />
+                  <select
+                    value={newStaffRole}
+                    onChange={(e) => setNewStaffRole(e.target.value as UserRole)}
+                    className="rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
+                  >
+                    <option value="kasir">Kasir</option>
+                    <option value="pemilik">Pemilik Toko</option>
+                  </select>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    required
+                    placeholder="Kata sandi awal (min. 6)"
+                    value={newStaffPass}
+                    onChange={(e) => setNewStaffPass(e.target.value)}
+                    className="flex-1 rounded-[8px] border border-[#dde8e3] px-2.5 py-1.5 text-[12.5px] outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 rounded-[8px] text-white font-bold text-[12px] inline-flex items-center gap-1 cursor-pointer hover:brightness-95 whitespace-nowrap"
+                    style={{ background: 'linear-gradient(135deg, #2a7a5a, #44a585)' }}
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    Buat Akun
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
             )}
           </>

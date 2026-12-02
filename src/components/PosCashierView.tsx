@@ -37,7 +37,7 @@ interface PosCashierViewProps {
     paymentMethod: PaymentMethod;
     checkoutMode: CheckoutFlowMode;
     qrVerified: boolean;
-  }) => boolean;
+  }) => Promise<boolean> | boolean;
 }
 
 export const PosCashierView: React.FC<PosCashierViewProps> = ({
@@ -64,6 +64,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
   const [qrStatusMsg, setQrStatusMsg] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [formError, setFormError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const totals = useMemo(
     () => calculateCartTotals(cart, items, days, paymentMethod),
@@ -86,9 +87,9 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
   const verifyQrCode = (rawValue: string) => {
     const code = parseQrScanPayload(rawValue);
     if (!code) return;
-    const matched = items.find((it) => it.qrCode.toUpperCase() === code);
+    const matched = items.find((it) => it.qrCode.toUpperCase() === code && it.isActive !== false);
     if (!matched) {
-      setQrStatusMsg(`Kode QR "${code}" tidak ditemukan di katalog.`);
+      setQrStatusMsg(`Kode QR "${code}" tidak ditemukan di katalog aktif.`);
       return;
     }
 
@@ -118,7 +119,8 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     verifyQrCode(qrInput);
   };
 
-  const handleProcessCheckout = () => {
+  const handleProcessCheckout = async () => {
+    if (submitting) return;
     if (totals.lines.length === 0) {
       setFormError('Pilih minimal 1 alat ke keranjang sebelum memproses transaksi.');
       return;
@@ -143,22 +145,27 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
       return;
     }
     setFormError('');
+    setSubmitting(true);
 
-    const ok = onCheckout({
-      customerName: customerName.trim(),
-      customerWa: customerWa.trim(),
-      identityType,
-      paymentMethod,
-      checkoutMode,
-      qrVerified: checkoutMode === 'pickup_now' ? allCartQrVerified : false,
-    });
+    try {
+      const ok = await onCheckout({
+        customerName: customerName.trim(),
+        customerWa: customerWa.trim(),
+        identityType,
+        paymentMethod,
+        checkoutMode,
+        qrVerified: checkoutMode === 'pickup_now' ? allCartQrVerified : false,
+      });
 
-    if (ok) {
-      setCustomerName('');
-      setCustomerWa('');
-      setIdentityNumber('');
-      setQrStatusMsg('');
-      setCheckoutMode('pickup_now');
+      if (ok) {
+        setCustomerName('');
+        setCustomerWa('');
+        setIdentityNumber('');
+        setQrStatusMsg('');
+        setCheckoutMode('pickup_now');
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -590,20 +597,22 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
 
           <button
             type="button"
-            disabled={totals.lines.length > 0 && !canSubmitPickup}
-            onClick={handleProcessCheckout}
+            disabled={submitting || (totals.lines.length > 0 && !canSubmitPickup)}
+            onClick={() => void handleProcessCheckout()}
             className={`w-full mt-4 py-3 px-4 rounded-[10px] font-bold text-white transition ${
-              totals.lines.length > 0 && !canSubmitPickup
+              submitting || (totals.lines.length > 0 && !canSubmitPickup)
                 ? 'bg-[#9ca3af] cursor-not-allowed opacity-75'
                 : 'cursor-pointer hover:brightness-95'
             }`}
             style={
-              !(totals.lines.length > 0 && !canSubmitPickup)
+              !(submitting || (totals.lines.length > 0 && !canSubmitPickup))
                 ? { background: 'linear-gradient(135deg, #2a7a5a, #44a585)' }
                 : undefined
             }
           >
-            {checkoutMode === 'booking_later'
+            {submitting
+              ? 'Menyimpan Transaksi...'
+              : checkoutMode === 'booking_later'
               ? 'Simpan Booking (Kunci Stok)'
               : 'Proses Serah Terima & Terbitkan Nota'}
           </button>

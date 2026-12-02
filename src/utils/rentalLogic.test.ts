@@ -369,3 +369,12 @@ test('buildWhatsAppReceiptMessage hides raw identity numbers for renter privacy'
   assert.equal(msg.includes('71710019999'), false);
   assert.equal(msg.includes('Jaminan KTP Terverifikasi'), true);
 });
+
+test('calculateAvailableStockForRange returns 0 for archived items (isActive: false)', () => {
+  const archivedTent = { ...SEED_GEAR_ITEMS[0], isActive: false };
+  assert.equal(
+    calculateAvailableStockForRange(archivedTent, '2026-12-10', '2026-12-12', [], {}),
+    0
+  );
+});
+

@@ -42,6 +42,7 @@ export interface GearItem {
   qrCode: string;
   condition: GearCondition;
   imageUrl: string;
+  isActive?: boolean;
 }
 
 export type CartMap = Record<number, number>;

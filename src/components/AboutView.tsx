@@ -69,7 +69,7 @@ export const AboutView: React.FC = () => {
               </li>
               <li>
                 Akses aplikasi khusus staf internal (<strong>Kasir</strong> &amp;{' '}
-                <strong>Pemilik Toko</strong>) dengan verifikasi OTP email dan Kode Otorisasi
+                <strong>Pemilik Toko</strong>) dengan verifikasi kode OTP email dan Kode Otorisasi
                 Toko saat mendaftar akun baru.
               </li>
             </ul>

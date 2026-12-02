@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   authenticateStaff,
+  hasConfiguredStoreAuthCode,
   OtpDispatchResult,
   registerStaffWithOtp,
   requestEmailOtp,
@@ -147,16 +148,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
     });
     setBusy(false);
     if (!res.ok || !res.data) {
-      triggerError(res.error || 'Gagal mengirim OTP.');
+      triggerError(res.error || 'Gagal mengirim kode OTP.');
       return;
     }
     soundFx.play('pop');
     setError('');
     setOtpDispatch(res.data);
     setSuccessMsg(
-      res.data.mode === 'supabase_email'
-        ? `Kode OTP 6 digit dikirim ke ${res.data.email}.`
-        : `Kode OTP 6 digit telah dibuat untuk ${res.data.email}.`
+      `Kode OTP 6 digit telah dikirim ke ${res.data.email}. Periksa kotak masuk atau folder Spam Anda.`
     );
   };
 
@@ -171,6 +170,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
       password: regPassword,
       storeAuthCode: regStoreCode,
       otpCode: regOtp,
+      otpMode: otpDispatch?.mode,
     });
     setBusy(false);
     if (!res.ok || !res.session) {
@@ -189,6 +189,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
       email: resetEmail,
       otpCode: resetOtp,
       newPassword: resetNewPass,
+      otpMode: otpDispatch?.mode,
     });
     setBusy(false);
     if (!res.ok) {
@@ -232,7 +233,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
           </h1>
           <p className="text-[#d5eee5] text-[14px] md:text-[15px] max-w-[32em] leading-relaxed">
             SewaGriya ERP · sistem POS kasir, verifikasi QR serah terima/pengembalian,
-            rekomendasi paket AI, dan riwayat transaksi untuk staf @sewaalatoudoormanado.
+            rekomendasi paket cerdas, dan riwayat transaksi untuk staf @sewaalatoudoormanado.
           </p>
         </div>
 
@@ -315,13 +316,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                     htmlFor="login-username"
                     className="block text-[12px] font-semibold text-[#6c7673] mb-1.5"
                   >
-                    Username atau Email
+                    Email atau Username
                   </label>
                   <input
                     id="login-username"
                     type="text"
                     autoComplete="username"
-                    placeholder="kasir / pemilik"
+                    placeholder="staf@email.com"
                     value={username}
                     onChange={(e) => {
                       soundFx.play('key');
@@ -416,12 +417,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                 Daftar Akun Staf Baru
               </h2>
               <p className="text-[#6c7673] text-[13px] mt-1 mb-3.5">
-                Wajib verifikasi kode OTP email 6-digit dan Kode Otorisasi Toko (default:{' '}
-                <span className="font-mono-num font-bold text-[#0e4a38]">PRATAMA-MANADO</span>).
+                {hasConfiguredStoreAuthCode()
+                  ? 'Wajib verifikasi kode OTP 6-digit dari email dan Kode Otorisasi Toko yang diberikan Pemilik Toko.'
+                  : 'Pendaftaran Pemilik Toko pertama akan sekaligus menetapkan Kode Otorisasi Toko (minimal 6 karakter) dan diverifikasi via OTP email.'}
               </p>
 
               <form onSubmit={handleRegisterSubmit} className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label
                       htmlFor="reg-name"
@@ -473,7 +475,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                       placeholder="nama@email.com"
                       value={regEmail}
                       onChange={(e) => setRegEmail(e.target.value)}
-                      className="flex-1 rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
+                      className="min-w-0 flex-1 rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
                     />
                     <button
                       type="button"
@@ -487,22 +489,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                   </div>
                 </div>
 
-                {otpDispatch?.mode === 'local_inbox' && otpDispatch.purpose === 'register' && (
-                  <div className="p-2.5 rounded-[10px] bg-[#f4f8f6] border border-[#7ecfb8] text-[12px]">
-                    <div className="font-bold text-[#0e4a38] flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5" />
-                      Kotak Masuk Email OTP (Simulasi Lokal / Non-SMTP)
-                    </div>
-                    <p className="text-[#6c7673] mt-0.5 mb-1">
-                      Subjek: <span className="text-[#12261d]">{otpDispatch.subject}</span>
-                    </p>
-                    <div className="font-mono-num font-extrabold text-[16px] tracking-[0.2em] text-[#0e4a38]">
-                      {otpDispatch.previewCode}
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label
                       htmlFor="reg-otp"
@@ -533,7 +520,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                       id="reg-role"
                       value={regRole}
                       onChange={(e) => setRegRole(e.target.value as UserRole)}
-                      className="w-full rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
+                      className="w-full rounded-[9px] border border-[#dde8e3] bg-white px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
                     >
                       <option value="kasir">Kasir</option>
                       <option value="pemilik">Pemilik Toko</option>
@@ -541,7 +528,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label
                       htmlFor="reg-pass"
@@ -570,7 +557,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                       id="reg-store-code"
                       type="text"
                       required
-                      placeholder="PRATAMA-MANADO"
+                      placeholder={
+                        hasConfiguredStoreAuthCode()
+                          ? 'Kode dari Pemilik'
+                          : 'Minimal 6 karakter'
+                      }
                       value={regStoreCode}
                       onChange={(e) => setRegStoreCode(e.target.value)}
                       className="w-full rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] font-mono-num outline-none focus:border-[#2f8060]"
@@ -600,10 +591,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
           {mode === 'reset' && (
             <>
               <h2 className="text-[20px] font-extrabold text-[#12261d] m-0">
-                Reset Kata Sandi via OTP
+                Reset Kata Sandi via Email OTP
               </h2>
               <p className="text-[#6c7673] text-[13px] mt-1 mb-3.5">
-                Masukkan email akun staf terdaftar untuk menerima kode OTP verifikasi.
+                Masukkan email akun staf terdaftar untuk menerima kode OTP verifikasi ke kotak masuk Anda.
               </p>
 
               <form onSubmit={handleResetSubmit} className="space-y-3">
@@ -622,7 +613,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                       placeholder="kasir@pratamaoutdoor.id"
                       value={resetEmail}
                       onChange={(e) => setResetEmail(e.target.value)}
-                      className="flex-1 rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
+                      className="min-w-0 flex-1 rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
                     />
                     <button
                       type="button"
@@ -635,15 +626,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                     </button>
                   </div>
                 </div>
-
-                {otpDispatch?.mode === 'local_inbox' && otpDispatch.purpose === 'reset' && (
-                  <div className="p-2.5 rounded-[10px] bg-[#f4f8f6] border border-[#7ecfb8] text-[12px]">
-                    <div className="font-bold text-[#0e4a38]">Kotak Masuk Email OTP</div>
-                    <div className="font-mono-num font-extrabold text-[16px] tracking-[0.2em] text-[#0e4a38] mt-1">
-                      {otpDispatch.previewCode}
-                    </div>
-                  </div>
-                )}
 
                 <div>
                   <label
