@@ -155,7 +155,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
     setError('');
     setOtpDispatch(res.data);
     setSuccessMsg(
-      `Kode OTP 6 digit telah dikirim ke ${res.data.email}. Periksa kotak masuk atau folder Spam Anda.`
+      `Kode OTP 8 digit telah dikirim ke ${res.data.email}. Periksa kotak masuk atau folder Spam Anda.`
     );
   };
 
@@ -418,7 +418,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
               </h2>
               <p className="text-[#6c7673] text-[13px] mt-1 mb-3.5">
                 {hasConfiguredStoreAuthCode()
-                  ? 'Wajib verifikasi kode OTP 6-digit dari email dan Kode Otorisasi Toko yang diberikan Pemilik Toko.'
+                  ? 'Wajib verifikasi kode OTP 8-digit dari email dan Kode Otorisasi Toko yang diberikan Pemilik Toko.'
                   : 'Pendaftaran Pemilik Toko pertama akan sekaligus menetapkan Kode Otorisasi Toko (minimal 6 karakter) dan diverifikasi via OTP email.'}
               </p>
 
@@ -495,17 +495,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                       htmlFor="reg-otp"
                       className="block text-[11.5px] font-semibold text-[#6c7673] mb-1"
                     >
-                      Kode OTP (6 Digit)
+                      Kode OTP (8 Digit)
                     </label>
                     <input
                       id="reg-otp"
                       type="text"
                       inputMode="numeric"
-                      maxLength={6}
+                      maxLength={8}
                       required
-                      placeholder="123456"
+                      placeholder="12345678"
                       value={regOtp}
-                      onChange={(e) => setRegOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      onChange={(e) => setRegOtp(e.target.value.replace(/\D/g, '').slice(0, 8))}
                       className="w-full rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] font-mono-num tracking-widest outline-none focus:border-[#2f8060]"
                     />
                   </div>
@@ -632,17 +632,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                     htmlFor="reset-otp"
                     className="block text-[12px] font-semibold text-[#6c7673] mb-1"
                   >
-                    Kode OTP (6 Digit)
+                    Kode OTP (8 Digit)
                   </label>
                   <input
                     id="reset-otp"
                     type="text"
                     inputMode="numeric"
-                    maxLength={6}
+                    maxLength={8}
                     required
-                    placeholder="123456"
+                    placeholder="12345678"
                     value={resetOtp}
-                    onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, '').slice(0, 8))}
                     className="w-full rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] font-mono-num tracking-widest outline-none focus:border-[#2f8060]"
                   />
                 </div>
@@ -661,29 +661,4 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                     placeholder="••••••"
                     value={resetNewPass}
                     onChange={(e) => setResetNewPass(e.target.value)}
-                    className="w-full rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px] outline-none focus:border-[#2f8060]"
-                  />
-                </div>
-
-                {error && (
-                  <p role="alert" className="text-[12.5px] font-semibold text-[#b91c1c] m-0">
-                    {error}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full py-2.5 px-4 rounded-[10px] font-bold text-white cursor-pointer transition hover:brightness-95 disabled:opacity-60"
-                  style={{ background: 'linear-gradient(135deg, #2a7a5a, #44a585)' }}
-                >
-                  Simpan Kata Sandi Baru
-                </button>
-              </form>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
+                    className="w-full rounded-[9px] border border-[#dde8e3] px-2.5 py-2 text-[13px
