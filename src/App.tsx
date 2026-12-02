@@ -195,19 +195,28 @@ export default function App() {
     [items]
   );
 
- const handleLogin = (newSession: AuthSession) => {
-  setSession(newSession);
-  try {
-    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(newSession));
-  } catch {
-    // Ignore
-  }
-  setActiveTab('catalog');
-  const roleLabel = newSession.role === 'pemilik' ? 'Pemilik' : 'Kasir';
-  showToast(
-    `Selamat datang ${newSession.displayName}, Anda berhasil login sebagai ${roleLabel}`
-  );
-};
+const handleLogin = (newSession: AuthSession) => {
+    setSession(newSession);
+    try {
+      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(newSession));
+    } catch {
+      // Ignore
+    }
+    setActiveTab('catalog');
+    const roleLabel = newSession.role === 'pemilik' ? 'Pemilik' : 'Kasir';
+    showToast(
+      `Selamat datang ${newSession.displayName}, Anda berhasil login sebagai ${roleLabel}`
+    );
+  };
+
+  const handleSessionUpdated = (updated: AuthSession) => {
+    setSession(updated);
+    try {
+      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // Ignore
+    }
+  };
 
   const handleLogout = () => {
     soundFx.play('out');
