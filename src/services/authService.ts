@@ -239,7 +239,7 @@ function mapSupabaseOtpError(message: string, purpose: 'register' | 'reset'): st
     return 'Supabase gagal mengirim email OTP. Pastikan Email Provider aktif dan template OTP ({{ .Token }}) sudah diatur di dashboard Supabase.';
   }
   if (lower.includes('expired') || lower.includes('invalid') || lower.includes('token')) {
-    return 'Kode OTP tidak cocok atau sudah kedaluwarsa. Periksa kembali kode 6 digit di email Anda.';
+    return 'Kode OTP tidak cocok atau sudah kedaluwarsa. Periksa kembali kode OTP di email Anda.';
   }
   return message || (purpose === 'register' ? 'Gagal mengirim OTP pendaftaran.' : 'Gagal mengirim OTP reset sandi.');
 }
@@ -323,8 +323,8 @@ async function verifyOtpWithSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const email = params.email.trim().toLowerCase();
   const token = params.otpCode.replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(token)) {
-    return { ok: false, error: 'Masukkan 6 digit kode OTP numerik.' };
+  if (!/^\d{6,8}$/.test(token)) {
+    return { ok: false, error: 'Masukkan 8 digit kode OTP numerik dari email Anda.' };
   }
 
   const activeClient =
