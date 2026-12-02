@@ -3,6 +3,7 @@ import { AuthSession, StaffAccount, UserRole } from '../types/erp';
 
 const STAFF_STORAGE_KEY = 'sewagriya_staff_accounts_v1';
 const STORE_AUTH_CODE_HASH_KEY = 'sewagriya_store_auth_code_hash_v1';
+const DB_STORE_CODE_KEY = 'store_auth_code_hash';
 
 export interface OtpDispatchResult {
   email: string;
@@ -60,7 +61,7 @@ export function hasConfiguredStoreAuthCode(): boolean {
   }
 }
 
-function getStoredStoreAuthCodeHash(): string | null {
+function getLocalStoreAuthCodeHash(): string | null {
   try {
     return localStorage.getItem(STORE_AUTH_CODE_HASH_KEY);
   } catch {
@@ -68,14 +69,78 @@ function getStoredStoreAuthCodeHash(): string | null {
   }
 }
 
+async function fetchGlobalStoreAuthCodeHash(
+  clientOverride?: typeof supabaseClient
+): Promise<string | null> {
+  const activeClient =
+    clientOverride !== undefined
+      ? clientOverride
+      : isSupabaseConfigured
+      ? supabaseClient
+      : null;
+
+  if (activeClient) {
+    try {
+      const { data, error } = await activeClient
+        .from('store_settings')
+        .select('value')
+        .eq('key', DB_STORE_CODE_KEY)
+        .maybeSingle();
+
+      if (!error && data?.value) {
+        try {
+          localStorage.setItem(STORE_AUTH_CODE_HASH_KEY, data.value);
+        } catch {
+          // Ignore storage error
+        }
+        return data.value;
+      }
+    } catch {
+      // Fallback to localStorage
+    }
+  }
+
+  return getLocalStoreAuthCodeHash();
+}
+
 export async function setStoreAuthCode(
-  nextCode: string
+  nextCode: string,
+  clientOverride?: typeof supabaseClient
 ): Promise<{ ok: boolean; error?: string }> {
   const cleaned = nextCode.trim().toUpperCase();
   if (cleaned.length < 6) {
     return { ok: false, error: 'Kode Otorisasi Toko minimal 6 karakter.' };
   }
   const hashed = await hashSecret(cleaned);
+
+  const activeClient =
+    clientOverride !== undefined
+      ? clientOverride
+      : isSupabaseConfigured
+      ? supabaseClient
+      : null;
+
+  if (activeClient) {
+    try {
+      const { error } = await activeClient.from('store_settings').upsert({
+        key: DB_STORE_CODE_KEY,
+        value: hashed,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) {
+        return {
+          ok: false,
+          error: `Gagal menyimpan Kode Otorisasi Toko ke database: ${error.message}`,
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        error: 'Gagal menghubungi Supabase saat menyimpan Kode Otorisasi Toko.',
+      };
+    }
+  }
+
   try {
     localStorage.setItem(STORE_AUTH_CODE_HASH_KEY, hashed);
     return { ok: true };
@@ -84,8 +149,11 @@ export async function setStoreAuthCode(
   }
 }
 
-export async function verifyStoreAuthCode(inputCode: string): Promise<boolean> {
-  const storedHash = getStoredStoreAuthCodeHash();
+export async function verifyStoreAuthCode(
+  inputCode: string,
+  clientOverride?: typeof supabaseClient
+): Promise<boolean> {
+  const storedHash = await fetchGlobalStoreAuthCodeHash(clientOverride);
   if (!storedHash) return false;
   const candidateHash = await hashSecret(inputCode.trim().toUpperCase());
   return candidateHash === storedHash;
@@ -379,9 +447,18 @@ export async function registerStaffWithOtp(
   const accounts = await loadStaffAccounts();
   const cleanedStoreCode = params.storeAuthCode.trim().toUpperCase();
 
-  if (hasConfiguredStoreAuthCode()) {
-    const validStoreCode = await verifyStoreAuthCode(cleanedStoreCode);
-    if (!validStoreCode) {
+  const activeClient =
+    clientOverride !== undefined
+      ? clientOverride
+      : isSupabaseConfigured
+      ? supabaseClient
+      : null;
+
+  const existingGlobalHash = await fetchGlobalStoreAuthCodeHash(activeClient);
+
+  if (existingGlobalHash) {
+    const candidateHash = await hashSecret(cleanedStoreCode);
+    if (candidateHash !== existingGlobalHash) {
       return {
         ok: false,
         error: 'Kode Otorisasi Toko salah. Minta kode internal kepada Pemilik Toko.',
@@ -428,13 +505,6 @@ export async function registerStaffWithOtp(
     return { ok: false, error: 'Email sudah terdaftar.' };
   }
 
-  const activeClient =
-    clientOverride !== undefined
-      ? clientOverride
-      : isSupabaseConfigured
-      ? supabaseClient
-      : null;
-
   const otpCheck = await verifyOtpWithSupabase(
     {
       email,
@@ -464,8 +534,11 @@ export async function registerStaffWithOtp(
     }
   }
 
-  if (!hasConfiguredStoreAuthCode() && params.role === 'pemilik') {
-    await setStoreAuthCode(cleanedStoreCode);
+  if (!existingGlobalHash && params.role === 'pemilik') {
+    const saveCodeRes = await setStoreAuthCode(cleanedStoreCode, activeClient);
+    if (!saveCodeRes.ok) {
+      return { ok: false, error: saveCodeRes.error };
+    }
   }
 
   const passwordHash = await hashSecret(params.password);
